@@ -15,6 +15,7 @@ Created from [ncvbot/project-template](https://github.com/ncvbot/project-templat
 - Only one deploy runs at a time.
 - If `package.json` has a `build` script, the workflow runs `npm ci && npm run build` first.
 - Any Hosting site listed in `firebase.json` that does not exist yet is created, then `firebase deploy --only hosting` runs (plus `functions` / `firestore` if those are in `firebase.json`).
+- **Auto-deploy switch:** the deploy job runs only when the Actions variable `AUTO_DEPLOY` is not `false`. If the variable is missing, deploys stay on. Set it to `false` to pause deploys (pushes and manual runs); set it back to `true` to resume. `new-project.sh` sets `AUTO_DEPLOY=true` on new repos and leaves an existing value alone.
 - Pull requests run **CI** (`.github/workflows/ci.yml`): `npm ci`, then lint, typecheck, test and build, each only if that script exists.
 
 ## Required GitHub settings
@@ -23,6 +24,7 @@ Created from [ncvbot/project-template](https://github.com/ncvbot/project-templat
 | --- | --- | --- |
 | Secret | `FIREBASE_SERVICE_ACCOUNT` | JSON key for the `github-deploy` service account. |
 | Variable | `FIREBASE_PROJECT_ID` | Firebase project ID. Must be a **variable**, not a secret. If missing, the workflow falls back to `.firebaserc`. |
+| Variable | `AUTO_DEPLOY` | Auto-deploy switch. Deploys run unless this is `false`. Missing means on. |
 
 ## New projects
 
@@ -67,6 +69,18 @@ Connecting GitHub to each host is a one-time click in that host's dashboard:
 Both work with every host. The repo is created from this template with the chosen visibility, collaborators are invited with Write access, and `main` gets branch protection. On a free GitHub org plan, branch protection is not available for private repos (HTTP 403); the script warns and continues. For private repos, the Cloudflare, Netlify or Vercel GitHub app must be given access to the repo (GitHub > Settings > Applications > the host's app > Configure > Repository access).
 
 This template repo itself stays public.
+
+## Auto-deploy switch on other hosts
+
+`AUTO_DEPLOY` only gates the Firebase deploy workflow in GitHub Actions. For `cloudflare`, `netlify` and `vercel`, the host builds from its own Git integration, so a GitHub variable cannot stop those builds, and those repos do not keep `deploy.yml`.
+
+Later, the ncDeploy dashboard's backend (a Cloudflare Worker) can pause host-side builds through each host's API instead, for example:
+
+- Netlify: stop builds for the site, or set the build to ignore.
+- Vercel: pause deployments / turn off the Git integration for the project (Ignored Build Step).
+- Cloudflare Pages: pause automatic deployments on the Pages project.
+
+That needs each host's API token stored as a Worker secret, and is left for later.
 
 ## Contributing
 

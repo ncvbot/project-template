@@ -16,6 +16,9 @@ jobs:
   deploy:
     name: Deploy to Firebase
     runs-on: ubuntu-latest
+    # Auto-deploy switch (ncDeploy dashboard). Unset means on; set the Actions
+    # variable AUTO_DEPLOY to 'false' to pause deploys from push and manual runs.
+    if: vars.AUTO_DEPLOY != 'false'
     steps:
       - name: Check out
         uses: actions/checkout@v4

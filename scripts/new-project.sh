@@ -521,6 +521,15 @@ fi
 
 fi  # HOST = firebase
 
+# Auto-deploy switch: default on. Never overwrite a value Kevin set (for example 'false').
+AUTO_NOW="$(gh variable get AUTO_DEPLOY -R "$FULL_REPO" 2>/dev/null || true)"
+if [ -n "$AUTO_NOW" ]; then
+  info "Variable AUTO_DEPLOY already set to '$AUTO_NOW'; leaving it."
+else
+  gh variable set AUTO_DEPLOY -R "$FULL_REPO" --body "true"
+  info "Set variable AUTO_DEPLOY=true."
+fi
+
 # ---- PART C.4: commit and push ---------------------------------------------
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 if [ -n "$(git status --porcelain)" ]; then
