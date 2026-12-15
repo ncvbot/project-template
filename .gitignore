@@ -4,3 +4,6 @@ node_modules/
 .env.*
 *-key.json
 firebase-debug.log
+.netlify
+.vercel
+.wrangler
