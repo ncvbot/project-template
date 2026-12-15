@@ -1,0 +1,14 @@
+{
+  "hosting": [
+    {
+      "site": "__PROJECT_ID__",
+      "public": "public",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ],
+      "cleanUrls": true
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install and run checks
+        run: |
+          set -euo pipefail
+          if [ ! -f package.json ]; then
+            echo "No package.json; nothing to check."
+            exit 0
+          fi
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "No package-lock.json; using npm install."
+            npm install
+          fi
+          for s in lint typecheck test build; do
+            if [ "$(jq -r --arg s "$s" '.scripts[$s] // empty' package.json)" != "" ]; then
+              echo "::group::npm run $s"
+              npm run "$s"
+              echo "::endgroup::"
+            else
+              echo "No $s script; skipping."
+            fi
+          done

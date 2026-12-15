@@ -1,0 +1,104 @@
+name: Deploy to Firebase
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-firebase
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to Firebase
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Load Firebase credentials
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          VAR_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SA_JSON" ]; then
+            echo "::error::Secret FIREBASE_SERVICE_ACCOUNT is empty or not set."
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/sa.json"
+          umask 077
+          printf '%s' "$SA_JSON" > "$KEY"
+          TYPE="$(jq -r '.type // empty' "$KEY" 2>/dev/null || true)"
+          if [ "$TYPE" != "service_account" ]; then
+            echo "::error::Secret FIREBASE_SERVICE_ACCOUNT is not a service account JSON key (.type != service_account)."
+            rm -f "$KEY"
+            exit 1
+          fi
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$KEY" >> "$GITHUB_ENV"
+          PROJECT_ID="$VAR_PROJECT_ID"
+          if [ -z "$PROJECT_ID" ]; then
+            PROJECT_ID="$(jq -r '.projects.default // empty' .firebaserc 2>/dev/null || true)"
+          fi
+          if [ -z "$PROJECT_ID" ] || [ "$PROJECT_ID" = "__PROJECT_ID__" ]; then
+            echo "::error::No Firebase project ID. Set the Actions variable FIREBASE_PROJECT_ID or .firebaserc."
+            exit 1
+          fi
+          echo "PROJECT_ID=$PROJECT_ID" >> "$GITHUB_ENV"
+          echo "Deploying to project $PROJECT_ID"
+
+      - name: Build (if package.json has a build script)
+        run: |
+          set -euo pipefail
+          if [ -f package.json ] && [ "$(jq -r '.scripts.build // empty' package.json)" != "" ]; then
+            npm ci
+            npm run build
+          else
+            echo "No build script; skipping build."
+          fi
+
+      - name: Create missing Hosting sites
+        run: |
+          set -euo pipefail
+          mapfile -t SITES < <(jq -r 'if (.hosting | type) == "array" then .hosting[].site // empty elif .hosting then .hosting.site // empty else empty end' firebase.json)
+          for site in "${SITES[@]}"; do
+            [ -n "$site" ] || continue
+            if npx --yes firebase-tools@latest hosting:sites:get "$site" --project "$PROJECT_ID" --non-interactive >/dev/null 2>&1; then
+              echo "Site $site exists."
+            else
+              echo "Creating site $site..."
+              if ! npx --yes firebase-tools@latest hosting:sites:create "$site" --project "$PROJECT_ID" --non-interactive; then
+                echo "::error::Could not create Hosting site $site (it may be taken by another project)."
+                exit 1
+              fi
+            fi
+          done
+
+      - name: Deploy
+        run: |
+          set -uo pipefail
+          ONLY="hosting"
+          if [ "$(jq -r 'has("functions")' firebase.json)" = "true" ]; then ONLY="$ONLY,functions"; fi
+          if [ "$(jq -r 'has("firestore")' firebase.json)" = "true" ]; then ONLY="$ONLY,firestore"; fi
+          echo "firebase deploy --only $ONLY --project $PROJECT_ID"
+          LOG="$RUNNER_TEMP/deploy.log"
+          if npx --yes firebase-tools@latest deploy --only "$ONLY" --project "$PROJECT_ID" --non-interactive --force 2>&1 | tee "$LOG"; then
+            echo "Deploy succeeded."
+          else
+            echo "::error::Firebase deploy failed. Last lines of the log:"
+            tail -n 40 "$LOG" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
+
+      - name: Delete key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
