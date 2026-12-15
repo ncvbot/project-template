@@ -21,6 +21,7 @@
 #   --display-name NAME    Firebase display name (default: repo name)
 #   --secrets A,B          function secrets to set (you type each value at a hidden prompt)
 #   --dir PATH             parent folder for the local clone (default: current folder)
+#   --exe                  build a Windows EXE after each deploy (sets BUILD_EXE=true)
 #   -h, --help             show this help
 #
 # Hosts:
@@ -75,6 +76,7 @@ FUNCTION_SECRETS=""
 PARENT_DIR="."
 HOST="$DEFAULT_HOST"
 VISIBILITY_FLAG=""
+BUILD_EXE=no
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -95,6 +97,7 @@ while [ $# -gt 0 ]; do
     --secrets)          FUNCTION_SECRETS="${2:-}"; shift 2 ;;
     --secrets=*)        FUNCTION_SECRETS="${1#*=}"; shift ;;
     --dir)              PARENT_DIR="${2:-}"; shift 2 ;;
+    --exe)              BUILD_EXE=yes; shift ;;
     --dir=*)            PARENT_DIR="${1#*=}"; shift ;;
     -h|--help)          usage; exit 0 ;;
     -*) die "Unknown option: $1" ;;
@@ -528,6 +531,22 @@ if [ -n "$AUTO_NOW" ]; then
 else
   gh variable set AUTO_DEPLOY -R "$FULL_REPO" --body "true"
   info "Set variable AUTO_DEPLOY=true."
+fi
+
+# Build EXE switch: default off. --exe turns it on. Never overwrite a value Kevin set unless --exe is given.
+EXE_NOW="$(gh variable get BUILD_EXE -R "$FULL_REPO" 2>/dev/null || true)"
+if [ "$BUILD_EXE" = yes ]; then
+  if [ "$EXE_NOW" = true ]; then
+    info "Variable BUILD_EXE already true."
+  else
+    gh variable set BUILD_EXE -R "$FULL_REPO" --body "true"
+    info "Set variable BUILD_EXE=true (--exe)."
+  fi
+elif [ -n "$EXE_NOW" ]; then
+  info "Variable BUILD_EXE already set to '$EXE_NOW'; leaving it."
+else
+  gh variable set BUILD_EXE -R "$FULL_REPO" --body "false"
+  info "Set variable BUILD_EXE=false."
 fi
 
 # ---- PART C.4: commit and push ---------------------------------------------

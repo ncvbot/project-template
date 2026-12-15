@@ -25,6 +25,7 @@ Created from [ncvbot/project-template](https://github.com/ncvbot/project-templat
 | Secret | `FIREBASE_SERVICE_ACCOUNT` | JSON key for the `github-deploy` service account. |
 | Variable | `FIREBASE_PROJECT_ID` | Firebase project ID. Must be a **variable**, not a secret. If missing, the workflow falls back to `.firebaserc`. |
 | Variable | `AUTO_DEPLOY` | Auto-deploy switch. Deploys run unless this is `false`. Missing means on. |
+| Variable | `BUILD_EXE` | Build EXE switch. The Build EXE workflow builds only when this is `true`. Missing means off. |
 
 ## New projects
 
@@ -42,7 +43,7 @@ Usage:
 ./scripts/new-project.sh <repo-name> [<firebase-project-id>] [public|private] [--host firebase|cloudflare|netlify|vercel] [--visibility public|private] [options]
 ```
 
-See `scripts/new-project.sh --help` for all options (`--sites`, `--billing`, `--functions`, `--firestore`, `--collaborators`, `--display-name`, `--secrets`).
+See `scripts/new-project.sh --help` for all options (`--sites`, `--billing`, `--functions`, `--firestore`, `--collaborators`, `--display-name`, `--secrets`, `--exe`).
 
 ## Choosing a host (`--host`)
 
@@ -81,6 +82,29 @@ Later, the ncDeploy dashboard's backend (a Cloudflare Worker) can pause host-sid
 - Cloudflare Pages: pause automatic deployments on the Pages project.
 
 That needs each host's API token stored as a Worker secret, and is left for later.
+
+## Build EXE (Windows app)
+
+Optional. When it is on, **Build EXE** (`.github/workflows/build-exe.yml`) wraps the site in a small Windows app with [Electron](https://www.electronjs.org/) and [electron-builder](https://www.electron.build/) (both MIT) and publishes:
+
+- a portable `.exe` (runs without installing) and an NSIS installer (`-setup.exe`),
+- as assets of a GitHub Release tagged `exe-v<run number>`, and as a workflow artifact on the run.
+
+**Switch:** it builds only when the Actions variable `BUILD_EXE` is `true`. If the variable is missing, it stays off. `new-project.sh` sets `BUILD_EXE=false` on new repos unless it is already set, and `--exe` sets it to `true`. The ncDeploy dashboard has a Build EXE switch per repo.
+
+**When it runs:**
+
+- **Firebase:** after the **Deploy to Firebase** workflow finishes successfully (on top of auto-deploy).
+- **Cloudflare, Netlify and Vercel:** these repos have no Deploy workflow, so it runs after the **CI** workflow finishes successfully on a push to `main` instead. For that, `ci.yml` also runs on pushes to `main`.
+- **By hand:** Actions tab > Build EXE > Run workflow (still needs `BUILD_EXE=true`).
+
+If the deploy fails, or auto-deploy is paused so the deploy is skipped, no EXE is built. CI runs on pull requests are ignored unless they are a push to `main`, and in Firebase repos CI runs never start a build.
+
+**What goes in the app:** if `package.json` has a `build` script, it runs first. The app contains the Hosting folder from `firebase.json` (`public` by default), or the build output folder (`dist`, `build` or `out`) when there is a build script, otherwise `public/`. The app name is the repo name. The version is `package.json`'s `version`, or the run number (`0.0.<run>`) if there is none.
+
+**Wrapper files:** `desktop/main.js` (loads the local files, `contextIsolation` on, `nodeIntegration` off), `desktop/package.json` and `desktop/prepare.js`. Links to other websites open in the normal browser.
+
+Older repos made from this template do not have `build-exe.yml` yet. The ncDeploy dashboard can open a pull request that adds these files.
 
 ## Contributing
 

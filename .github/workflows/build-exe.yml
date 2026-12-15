@@ -1,0 +1,155 @@
+name: Build EXE
+
+# Builds a Windows app (portable .exe and NSIS installer) from the site with
+# Electron and electron-builder, then publishes it as a GitHub Release
+# (tag exe-v<run number>) and as a workflow artifact.
+#
+# When it runs:
+# - Firebase repos: after the "Deploy to Firebase" workflow finishes successfully.
+# - Cloudflare, Netlify and Vercel repos (no deploy.yml): after the CI workflow
+#   finishes successfully on a push to main.
+# - By hand: Actions tab > Build EXE > Run workflow.
+# It only builds when the Actions variable BUILD_EXE is 'true'.
+
+on:
+  workflow_run:
+    workflows: ["Deploy to Firebase", "CI"]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: build-exe
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Check if an EXE build is wanted
+    runs-on: ubuntu-latest
+    if: vars.BUILD_EXE == 'true'
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      sha: ${{ steps.decide.outputs.sha }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Decide
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          WF_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WF_EVENT: ${{ github.event.workflow_run.event }}
+          WF_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WF_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          BUILD=false
+          SHA="$GITHUB_SHA"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            BUILD=true
+            echo "Manual run."
+          elif [ "$WF_CONCLUSION" != "success" ]; then
+            echo "$WF_NAME finished with '$WF_CONCLUSION'; not building."
+          elif [ "$WF_NAME" = "Deploy to Firebase" ]; then
+            BUILD=true
+            SHA="$WF_SHA"
+            echo "Deploy succeeded; building."
+          elif [ "$WF_NAME" = "CI" ]; then
+            if [ -f .github/workflows/deploy.yml ]; then
+              echo "This repo has deploy.yml; the EXE build follows the deploy instead."
+            elif [ "$WF_EVENT" != "push" ] || [ "$WF_BRANCH" != "main" ]; then
+              echo "CI ran for $WF_EVENT on $WF_BRANCH, not a push to main; not building."
+            else
+              BUILD=true
+              SHA="$WF_SHA"
+              echo "CI passed on push to main; building."
+            fi
+          fi
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build Windows EXE
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the site (if package.json has a build script)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f package.json ] && [ "$(jq -r '.scripts.build // empty' package.json)" != "" ]; then
+            if [ -f package-lock.json ]; then npm ci; else npm install; fi
+            npm run build
+          else
+            echo "No build script; using the site files as they are."
+          fi
+          SITE="$(node desktop/prepare.js find-site)"
+          echo "Site folder: $SITE"
+          echo "SITE_DIR=$SITE" >> "$GITHUB_ENV"
+
+      - name: Prepare the desktop wrapper
+        shell: bash
+        env:
+          APP_NAME: ${{ github.event.repository.name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: node desktop/prepare.js configure
+
+      - name: Install Electron and electron-builder
+        shell: bash
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Build portable EXE and NSIS installer
+        shell: bash
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win portable nsis --x64 --publish never
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}-exe-${{ github.run_number }}
+          path: desktop/release/*.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: exe-v${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(desktop/release/*.exe)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "::error::No .exe files were produced."
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG exists; uploading files again."
+            gh release upload "$TAG" "${FILES[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" --repo "$GITHUB_REPOSITORY" \
+              --target "${{ needs.check.outputs.sha }}" \
+              --title "$TAG" \
+              --notes "Windows app built by the Build EXE workflow (run $GITHUB_RUN_NUMBER) from commit ${{ needs.check.outputs.sha }}."
+          fi
+          echo "Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
